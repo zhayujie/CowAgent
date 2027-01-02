@@ -2,6 +2,7 @@
 
 import json
 import time
+from io import BytesIO
 from types import SimpleNamespace
 
 import pytest
@@ -324,26 +325,36 @@ def test_a_video_is_watched_in_a_request_without_the_agents_tools(tmp_path, monk
     video.write_bytes(b"video")
     sent = []
 
-    class _Stream:
-        status_code = 200
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *exc):
-            return False
-
-        def iter_lines(self):
-            return [b'data: {"type": "response.output_text.delta", "delta": "a car"}',
-                    b'data: {"type": "response.completed"}']
+    response = requests.Response()
+    response.status_code = 200
+    response.raw = BytesIO(
+        b'data: {"type": "response.output_text.delta", "delta": "a "}\n\n'
+        b'data: {"type": "response.output_text.delta",\n'
+        b'data: "delta": "red "}\n\n'
+        b'data: {"type": "response.output_text.delta", "delta": "car"}\n\n'
+        b'data: {"type": "response.completed"}\n\n'
+    )
 
     monkeypatch.setattr(native_media.MediaUploads, "_upload", lambda self, path, mime, endpoint: "file-1")
-    monkeypatch.setattr(requests, "post", lambda url, json, **kwargs: sent.append(json) or _Stream())
+    monkeypatch.setattr(requests, "post", lambda url, json, **kwargs: sent.append(json) or response)
     endpoint = {**ENDPOINT, "model": "gpt-6.3-astra", "responses_url": "https://api.openai.com/v1/responses"}
     block = native_media.MediaUploads().block(str(video), endpoint, "what happens?")
-    assert block["type"] == "text" and block["text"].endswith("a car")
+    assert block["type"] == "text" and block["text"].endswith("a red car")
     assert [t["type"] for t in sent[0]["tools"]] == ["video_read"]
     assert "what happens?" in sent[0]["input"][0]["content"][0]["text"]
+
+
+def test_video_watch_can_stop_during_keepalives(monkeypatch):
+    import requests
+
+    response = requests.Response()
+    response.status_code = 200
+    response.raw = BytesIO(b": waiting for video processing\n\n")
+    monkeypatch.setattr(requests, "post", lambda *args, **kwargs: response)
+    endpoint = {**ENDPOINT, "model": "gpt-6.3-astra", "responses_url": "https://api.openai.com/v1/responses"}
+    video = {"type": "input_video_reference", "execution": "server", "file_id": "file-1"}
+    with pytest.raises(native_media.MediaError, match="stopped by the user"):
+        native_media.MediaUploads(cancelled=lambda: True)._watch(video, "what happens?", endpoint)
 
 
 def test_a_video_that_cannot_be_watched_is_reported(workspace, monkeypatch):

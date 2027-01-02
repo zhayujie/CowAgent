@@ -178,7 +178,12 @@ class MediaUploads:
 
     def _watch(self, video: Dict[str, Any], request: str, endpoint: Dict[str, Any]) -> str:
         """The model's account of an uploaded video, asked without any other tool."""
+        from models.openai.openai_http_client import OpenAIHTTPClient
         from models.openai.responses_adapter import build_responses_payload
+
+        def check_cancelled(_line):
+            if self._cancelled():
+                raise MediaError("stopped by the user")
 
         payload = build_responses_payload(model=endpoint["model"], messages=[
             {"role": "user", "content": [{"type": "text", "text": _WATCH_PROMPT + request}, video]},
@@ -197,13 +202,9 @@ class MediaUploads:
             if response.status_code != 200:
                 logger.warning(f"[NativeMedia] Watching rejected with HTTP {response.status_code}")
                 raise MediaError(f"the model's API refused to watch the video (HTTP {response.status_code})")
-            for line in response.iter_lines():
-                if self._cancelled():
-                    raise MediaError("stopped by the user")
-                if not line.startswith(b"data:"):
-                    continue
+            for data in OpenAIHTTPClient._decode_sse(response, check_cancelled):
                 try:
-                    event = json.loads(line[5:])
+                    event = json.loads(data)
                 except ValueError:
                     continue
                 kind = event.get("type")
