@@ -139,6 +139,7 @@ class Vision(BaseTool):
     """Analyze images using Vision API"""
 
     name: str = "vision"
+    abandon_on_cancel: bool = True
     description: str = (
         "Analyze a local image or image URL (jpg/jpeg/png) using Vision API. "
         "Can describe content, extract text, identify objects, colors, etc. "
