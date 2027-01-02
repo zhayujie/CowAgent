@@ -148,6 +148,10 @@ def _serves_embeddings(provider, source: str) -> bool:
             # without vectors now would not get them later, so let the sync retry.
             return True
         except Exception as e:
+            # A 5xx is an outage too; the HTTP error is the context of the raised one.
+            response = getattr(e.__context__, "response", None)
+            if getattr(response, "status_code", 0) >= 500:
+                return True
             usable = False
             logger.warning(
                 f"[EmbeddingFactory] {source} does not serve "

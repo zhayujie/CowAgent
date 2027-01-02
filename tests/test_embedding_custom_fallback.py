@@ -154,3 +154,13 @@ def test_probe_raises_on_http_error():
         with pytest.raises(ValueError):
             p.probe()
     assert post.call_args.kwargs["timeout"] == 10
+
+
+def test_server_error_does_not_drop_the_endpoint(monkeypatch):
+    class _HTTPError(Exception):
+        response = mock.Mock(status_code=502)
+
+    error = ValueError("Embedding API request failed: 502")
+    error.__context__ = _HTTPError()
+    provider, _ = _build(monkeypatch, CODING_PLAN, probe=error)
+    assert isinstance(provider, OpenAIEmbeddingProvider)
