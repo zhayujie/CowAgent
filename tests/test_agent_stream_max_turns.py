@@ -15,6 +15,7 @@ who never asked anything.
 
 import os
 import sys
+import threading
 import unittest
 from types import SimpleNamespace
 
@@ -37,7 +38,8 @@ class _CountingExecutor(AgentStreamExecutor):
     a silent IndexError somewhere later.
     """
 
-    def __init__(self, script, max_turns, allow_empty_response=False):
+    def __init__(self, script, max_turns, allow_empty_response=False,
+                 cancel_event=None, on_event=None):
         agent = SimpleNamespace(name="test-agent", messages=[], tools=[])
         super().__init__(
             agent=agent,
@@ -46,6 +48,8 @@ class _CountingExecutor(AgentStreamExecutor):
             tools=[],
             max_turns=max_turns,
             messages=agent.messages,
+            on_event=on_event,
+            cancel_event=cancel_event,
             allow_empty_response=allow_empty_response,
         )
         self.script = list(script)
@@ -186,6 +190,101 @@ class MaxTurnsStepLimitTest(unittest.TestCase):
 
         self.assertEqual(response, SILENCE)
         self.assertEqual(executor.calls, 1)
+
+    def test_cancel_during_max_turns_summary_propagates_cancellation(self):
+        cancel = threading.Event()
+        events = []
+
+        class _CancelInSummaryExecutor(_CountingExecutor):
+            def _call_llm_stream(self, retry_on_empty=True):
+                if self.calls == 1:
+                    cancel.set()
+                    self._check_cancelled()
+                return super()._call_llm_stream(retry_on_empty)
+
+        executor = _CancelInSummaryExecutor(
+            script=[("", ["one"]), (SUMMARY, [])],
+            max_turns=1,
+            cancel_event=cancel,
+            on_event=events.append,
+        )
+        executor.agent._current_context = {}
+
+        response = executor.run_stream("do the thing")
+
+        self.assertEqual(response, "_(Cancelled)_")
+        self.assertTrue(any(e.get("type") == "agent_cancelled" for e in events))
+        end_events = [e for e in events if e.get("type") == "agent_end"]
+        self.assertEqual(len(end_events), 1)
+        self.assertTrue(end_events[0]["data"].get("cancelled"))
+        self.assertEqual(executor.agent._current_context, {})
+        leaked = [
+            m for m in executor.agent.messages
+            if m.get("role") == "user"
+            and any("决策步骤" in (b.get("text") or "")
+                    for b in m.get("content", []) if isinstance(b, dict))
+        ]
+        self.assertEqual(leaked, [])
+
+    def test_cancel_before_max_turns_summary_skips_extra_model_call(self):
+        cancel = threading.Event()
+        events = []
+
+        class _CancelInFinalToolExecutor(_CountingExecutor):
+            def _execute_tool(self, tool_call):
+                cancel.set()
+                return super()._execute_tool(tool_call)
+
+        executor = _CancelInFinalToolExecutor(
+            script=[("", ["one"]), (SUMMARY, [])],
+            max_turns=1,
+            cancel_event=cancel,
+            on_event=events.append,
+        )
+        executor.agent._current_context = {}
+
+        response = executor.run_stream("do the thing")
+
+        self.assertEqual(executor.calls, 1)
+        self.assertEqual(response, "_(Cancelled)_")
+        self.assertTrue(any(e.get("type") == "agent_cancelled" for e in events))
+        end_events = [e for e in events if e.get("type") == "agent_end"]
+        self.assertEqual(len(end_events), 1)
+        self.assertTrue(end_events[0]["data"].get("cancelled"))
+        self.assertEqual(executor.agent._current_context, {})
+
+    def test_step_limit_prompt_is_removed_when_compaction_shifts_indices(self):
+        class _CompactingSummaryExecutor(_CountingExecutor):
+            def _call_llm_stream(self, retry_on_empty=True):
+                if self.calls == 1:
+                    # Simulate compaction dropping an earlier message before
+                    # the summary prompt, shifting its index downward.
+                    del self.messages[0]
+                return super()._call_llm_stream(retry_on_empty)
+
+        executor = _CompactingSummaryExecutor(
+            script=[("working", ["one"]), (SUMMARY, [])],
+            max_turns=1,
+        )
+
+        response = executor.run_stream("do the thing")
+
+        self.assertEqual(response, SUMMARY)
+        leaked = [
+            m for m in executor.agent.messages
+            if m.get("role") == "user"
+            and any("决策步骤" in (b.get("text") or "")
+                    for b in m.get("content", []) if isinstance(b, dict))
+        ]
+        self.assertEqual(leaked, [], "synthetic max-steps prompt survived compaction")
+        # The real tool_result user message must still be intact.
+        tool_results = [
+            b for m in executor.agent.messages
+            if m.get("role") == "user"
+            for b in m.get("content", [])
+            if isinstance(b, dict) and b.get("type") == "tool_result"
+        ]
+        self.assertEqual(len(tool_results), 1)
 
 
 if __name__ == "__main__":
