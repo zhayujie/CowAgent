@@ -279,3 +279,38 @@ def test_text_reply_names_mentions_in_the_quoted_message(monkeypatch):
     message = FeishuMessage(_event(), access_token="tenant-token")
 
     assert message.quoted_content == "@Alice please review @Bob's draft"
+
+
+def test_post_reply_names_mentions_in_the_quoted_post(monkeypatch):
+    post = {
+        "title": "",
+        "content": [
+            [
+                {"tag": "at", "user_id": "@_user_1", "user_name": "", "style": []},
+                {"tag": "text", "text": "please review the draft"},
+            ]
+        ],
+    }
+    response = _response(
+        {
+            "code": 0,
+            "data": {
+                "items": [
+                    {
+                        "msg_type": "post",
+                        "body": {"content": json.dumps(post)},
+                        "mentions": [
+                            {"key": "@_user_1", "id": "ou_alice", "id_type": "open_id", "name": "Alice"},
+                        ],
+                    }
+                ]
+            },
+        }
+    )
+    monkeypatch.setattr(
+        "channel.feishu.feishu_message.requests.get", lambda **kwargs: response
+    )
+
+    message = FeishuMessage(_event(), access_token="tenant-token")
+
+    assert message.quoted_content == "@Alice\nplease review the draft"

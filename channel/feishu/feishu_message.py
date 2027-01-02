@@ -403,6 +403,7 @@ class FeishuMessage(ChatMessage):
                 if localized:
                     content = localized
             parts = []
+            labels = _mention_labels(item.get("mentions"), ())
             title = str(content.get("title") or "").strip()
             if title:
                 parts.append(title)
@@ -421,6 +422,12 @@ class FeishuMessage(ChatMessage):
                         parts.append("{} ({})".format(text, href) if href else text)
                     elif tag == "img" and element.get("image_key"):
                         image_keys.append(element["image_key"])
+                    elif tag == "at":
+                        # user_id is the mention key (@_user_n), named by the item's mentions.
+                        key = element.get("user_id")
+                        label = labels.get(key) or key
+                        if label:
+                            parts.append(label)
         elif msg_type == "interactive":
             # Markdown replies go out as cards (see feishu_static_card).
             return {"text": FeishuMessage._card_text(content), "attachments": []}
