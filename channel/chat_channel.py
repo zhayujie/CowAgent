@@ -721,6 +721,10 @@ class ChatChannel(Channel):
             if self._handle_chat_command(context, session_id):
                 self._release_claim(context, session_id)
                 return
+            if re.match(r"^/result(?:\s|$)", context.content.strip(), re.IGNORECASE) and hasattr(self, "handle_task_result"):
+                if self.handle_task_result(context, agent_id):
+                    self._release_claim(context, session_id)
+                    return
 
         with self.lock:
             if queue_key not in self.sessions:

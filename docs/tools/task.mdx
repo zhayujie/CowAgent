@@ -66,6 +66,12 @@ Each task can choose where its results and approvals go: "Console only", or a di
 
 A task created from an IM chat reports back to that chat by default, and its result is added to the chat's context so you can ask follow-up questions. On WeChat and Feishu, quote a task's result message in your reply and the agent passes your changes on to that task. When the notify target changes, approvals still pending move to the new chat and are sent again.
 
+### Recover a missed result on personal WeChat
+
+If you started task #12 on personal WeChat and missed its reply, send `/result 12` or `/result #12` as a separate text message. The bot reads the saved result without running the task again or calling the model. For long replies, copy the **Next** command to get one more page. If a newer run finishes between pages, start again with `/result 12`.
+
+Only completed tasks that report back to the same chat and agent with normal notifications can return text. For a pending, failed or stopped task you get its status. The command leaves the console inbox unchanged and sends no files. Use the task board for scheduled tasks, redirected notifications, and failure details.
+
 ## Splitting a task
 
 When a task covers a batch of independent items (each PR, each email), say so in the task, e.g. "split each PR into a task of its own". The agent creates one task per item, and each runs, asks for approval and reports on its own.
