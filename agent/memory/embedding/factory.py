@@ -8,7 +8,8 @@ same provider instead of silently degrading to keyword-only search.
 Two paths:
   A. Default (no `embedding_provider` in config.json):
      Auto-init OpenAI -> CowAgent -> LinkAI fallback, then the chat model's
-     custom provider when it serves embeddings.
+     custom provider. Another server behind the OpenAI key and the custom
+     provider are only used when they serve embeddings.
   B. Explicit (`embedding_provider` is set):
      Initialize the requested vendor with unified dim (default per vendor).
 """
@@ -18,6 +19,7 @@ import os
 import re
 import threading
 import time
+from urllib.parse import urlsplit
 
 from common.log import logger
 
@@ -60,6 +62,12 @@ def _init_legacy_provider():
                 api_base=openai_api_base or "https://api.openai.com/v1",
             )
             embedding_model = f"openai/{model}"
+            # A Coding Plan or relay address in open_ai_api_base may only serve chat.
+            if (
+                urlsplit(embedding_provider.api_base).hostname != "api.openai.com"
+                and not _serves_embeddings(embedding_provider, "The server at open_ai_api_base")
+            ):
+                embedding_provider = None
         except Exception as e:
             logger.warning(f"[EmbeddingFactory] OpenAI embedding failed: {e}")
 
@@ -107,20 +115,51 @@ def _init_legacy_provider():
     return embedding_provider
 
 
-_CUSTOM_PROBE_RETRY_SECONDS = 600
+_PROBE_RETRY_SECONDS = 600
 # (api_base, key digest, model) -> (usable, checked_at)
-_custom_probe_results: dict = {}
-_custom_probe_lock = threading.Lock()
+_probe_results: dict = {}
+_probe_lock = threading.Lock()
 
 
-def _init_custom_chat_provider():
-    """Reuse the chat model's custom provider for embeddings, if it serves them.
+def _serves_embeddings(provider, source: str) -> bool:
+    """Probe once whether the endpoint behind an automatic choice has embeddings.
 
     Many OpenAI-compatible chat endpoints have no /embeddings route. A sync
     whose embedding call fails leaves the index untouched, so enabling an
     unusable endpoint would stop new memories from being indexed at all,
-    even for keyword search. The endpoint is therefore probed once first.
+    even for keyword search.
     """
+    from agent.memory.embedding.provider import EmbeddingRateLimitError
+
+    key = (
+        provider.api_base,
+        hashlib.sha256(provider.api_key.encode()).hexdigest()[:16],
+        provider.model,
+    )
+    with _probe_lock:
+        cached = _probe_results.get(key)
+        if cached and (cached[0] or time.time() - cached[1] < _PROBE_RETRY_SECONDS):
+            return cached[0]
+        try:
+            provider.probe()
+            usable = True
+        except (ConnectionError, TimeoutError, EmbeddingRateLimitError):
+            # Offline or rate limited says nothing about the route. Notes indexed
+            # without vectors now would not get them later, so let the sync retry.
+            return True
+        except Exception as e:
+            usable = False
+            logger.warning(
+                f"[EmbeddingFactory] {source} does not serve "
+                f"{provider.model} embeddings ({e}); memory uses keyword-only search. "
+                f"Set embedding_provider to enable vector search."
+            )
+        _probe_results[key] = (usable, time.time())
+    return usable
+
+
+def _init_custom_chat_provider():
+    """Reuse the chat model's custom provider for embeddings, if it serves them."""
     from agent.memory.embedding.provider import create_embedding_provider
     from config import conf
     from models.custom_provider import (
@@ -147,23 +186,7 @@ def _init_custom_chat_provider():
         logger.warning(f"[EmbeddingFactory] Custom provider embedding failed: {e}")
         return None
 
-    key = (provider.api_base, hashlib.sha256(api_key.encode()).hexdigest()[:16], model)
-    with _custom_probe_lock:
-        cached = _custom_probe_results.get(key)
-        if cached and (cached[0] or time.time() - cached[1] < _CUSTOM_PROBE_RETRY_SECONDS):
-            return provider if cached[0] else None
-        try:
-            provider.probe()
-            usable = True
-        except Exception as e:
-            usable = False
-            logger.warning(
-                f"[EmbeddingFactory] The custom model provider does not serve "
-                f"{model} embeddings ({e}); memory uses keyword-only search. "
-                f"Set embedding_provider to enable vector search."
-            )
-        _custom_probe_results[key] = (usable, time.time())
-    return provider if usable else None
+    return provider if _serves_embeddings(provider, "The custom model provider") else None
 
 
 def _init_explicit_provider(provider_key: str):
