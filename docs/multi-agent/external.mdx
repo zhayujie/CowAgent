@@ -17,7 +17,7 @@ An external agent is a program that runs on its own on this machine and speaks t
 
 In **Agent Team**, click **New Agent** and choose **External agent** under **Agent engine**:
 
-1. Pick Claude Code, Codex, Gemini CLI or OpenCode, or use **Custom command** for any other ACP program (e.g. `goose acp`).
+1. Pick Claude Code, Codex, Gemini CLI, OpenCode or AtomCode, or use **Custom command** for any other ACP program (e.g. `goose acp`).
 2. Click **Check** to see whether it is ready. If it is not installed, click **Install** (Node.js required). If it is not signed in, see [Sign in](#login) below.
 3. Set the working directory, default permission and environment variables as needed, then create it.
 
@@ -35,6 +35,7 @@ An external agent uses its own account. Sign in either way, then click **Check**
 | Codex | Click **Sign in with ChatGPT**, open the link in a browser and enter the code | `OPENAI_API_KEY` |
 | Gemini CLI | Run `gemini` in a terminal and choose Login with Google | `GEMINI_API_KEY` |
 | OpenCode | Run `opencode auth login` in a terminal | — |
+| AtomCode | Run `atomcode login` in a terminal, or add a provider to `~/.atomcode/config.toml` | — |
 
 Set an API key under **Environment variables**, or click **Use CowAgent's model key** to reuse the key already configured.
 
@@ -60,7 +61,7 @@ External agents are stored in `team.json`, with the engine under `engine`:
 | Field | Description |
 | --- | --- |
 | `protocol` | Connection protocol; currently `acp` |
-| `preset` | Built-in preset: `claude-code`, `codex`, `gemini`, `opencode` |
+| `preset` | Built-in preset: `claude-code`, `codex`, `gemini`, `opencode`, `atomcode` |
 | `command` / `args` | The command that starts the ACP server when not using a preset, e.g. `"command": ["goose", "acp"]` |
 | `cwd` | Working directory. Defaults to the project bound to the conversation, else the agent's workspace |
 | `permission_mode` | Permission ceiling: `read-only`, `workspace-write` (default), `full-access` |
@@ -82,6 +83,8 @@ An external agent asks before it edits files or runs commands, and CowAgent appr
 - each approval covers that one action only.
 
 Refused actions are reported in the result. On start, the external agent is switched to a session mode that asks first (for Claude Code, `default`), and it does not start if it cannot be switched.
+
+AtomCode asks only before actions it considers risky. Under `workspace-write`, edits inside the working directory and many shell commands run without a request, so CowAgent does not check them; turn on the sandbox below to limit where they can write. Under `read-only` it runs in its `plan` mode, which blocks edits and shell commands.
 
 With `agent_security.sandbox` on, the external process runs in the OS sandbox and can write only to its working directory and its own state directory (such as `~/.claude`). Its network access is not limited by `sandbox_network`.
 

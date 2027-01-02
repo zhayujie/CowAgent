@@ -95,6 +95,22 @@ PRESETS: Dict[str, dict] = {
         "login": "opencode auth login",
         "env_keys": [],
     },
+    "atomcode": {
+        "name": "AtomCode",
+        "description": "Coding agent: reads and edits code, runs commands.",
+        "command": ["atomcode", "acp"],
+        "install": ["npm", "install", "-g", "@atomgit.com/atomcode"],
+        "writable": ["~/.atomcode"],
+        # Its build mode edits the working directory without asking, so
+        # read-only needs plan, which blocks edits and commands.
+        "modes": {
+            "read-only": ["plan"],
+            "workspace-write": ["build"],
+            "full-access": ["build"],
+        },
+        "login": "atomcode login",
+        "env_keys": [],
+    },
 }
 
 

@@ -127,6 +127,17 @@ def test_preset_env_is_overridden_by_engine_env():
     assert spec.env == {"GEMINI_CLI_TRUST_WORKSPACE": "false", "A": "1"}
 
 
+def test_atomcode_preset_plans_when_read_only():
+    spec = parse_spec({"id": "atom", "preset": "atomcode"})
+    assert spec.command == ["atomcode", "acp"]
+    assert spec.name == "AtomCode"
+    assert spec.writable == ["~/.atomcode"]
+    # build edits the working directory without asking, so it is not read-only
+    assert spec.preferred_modes(READ_ONLY) == ["plan"]
+    assert spec.preferred_modes(WORKSPACE_WRITE) == ["build"]
+    assert spec.preferred_modes(FULL_ACCESS) == ["build"]
+
+
 def test_custom_command_and_bad_entries():
     spec = parse_spec({"id": "oc", "command": "opencode", "args": ["acp"], "timeout_seconds": 99999})
     assert spec.command == ["opencode", "acp"]
