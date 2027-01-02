@@ -53,7 +53,7 @@ def clear_index(db_path, storage=None) -> int:
 
     Returns number of chunks removed.
     """
-    from agent.memory.storage import MemoryStorage
+    from agent.memory.storage import _FTS_REBUILD_PENDING, _TRIGRAM_DONE, MemoryStorage
 
     owns_storage = storage is None
     if owns_storage:
@@ -61,11 +61,24 @@ def clear_index(db_path, storage=None) -> int:
     try:
         with storage._lock:
             before = storage.conn.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
-            storage.conn.execute("DELETE FROM chunks")
-            storage.conn.execute("DELETE FROM files")
+            # Drop FTS5 + trigram tables and triggers *before* deleting chunks so
+            # drifted/corrupted FTS5 shadow tables cannot raise DatabaseError from
+            # AFTER DELETE triggers before the reset runs.
+            with storage.conn:
+                storage._drop_all_fts5_objects(storage.conn)
+                storage.conn.execute("DELETE FROM chunks")
+                storage.conn.execute("DELETE FROM files")
+                storage._create_all_fts5_objects(storage.conn)
+                if storage.fts5_available:
+                    storage.conn.execute(
+                        "DELETE FROM _meta WHERE key = ?", (_FTS_REBUILD_PENDING,)
+                    )
+                if storage.trigram_fts5_available:
+                    storage.conn.execute(
+                        "INSERT OR REPLACE INTO _meta(key, value) VALUES(?, '1')",
+                        (_TRIGRAM_DONE,),
+                    )
             storage.clear_pending_embeddings()
-            storage.conn.commit()
-            storage.reset_fts5()
     finally:
         if owns_storage:
             storage.close()

@@ -686,17 +686,29 @@ class MemoryStorage:
             END
         """)
 
+    def _drop_all_fts5_objects(self, conn: sqlite3.Connection):
+        if self.fts5_available:
+            self._drop_fts5_objects(conn)
+        if self.trigram_fts5_available:
+            self._drop_trigram_objects(conn)
+
+    def _create_all_fts5_objects(self, conn: sqlite3.Connection):
+        if self.fts5_available:
+            self._create_fts5_objects(conn)
+        if self.trigram_fts5_available:
+            self._create_trigram_objects(conn)
+
     def reset_fts5(self):
-        """Drop and recreate chunks_fts + triggers in one transaction.
+        """Drop and recreate FTS5 virtual tables (chunks_fts + trigram) and triggers in one transaction.
 
         Used by rebuild_index to recover from FTS5 shadow-table corruption
         (bm25/ORDER BY rank may raise "database disk image is malformed"
         even when raw MATCH still works).
         """
-        if not self.fts5_available:
+        if not self.fts5_available and not self.trigram_fts5_available:
             return
         with self._lock:
-            self._recreate(self.conn, self._drop_fts5_objects, self._create_fts5_objects)
+            self._recreate(self.conn, self._drop_all_fts5_objects, self._create_all_fts5_objects)
 
     @staticmethod
     def _fts5_shadow_corrupt(conn: sqlite3.Connection) -> bool:
@@ -888,12 +900,10 @@ class MemoryStorage:
         """Publish a fully prepared rebuild in one transaction, leaving conversation tables alone."""
         with self._index_writer(chunks, rebuild=True) as (conn, backend):
             removed = conn.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
-            if self.fts5_available:
-                self._drop_fts5_objects(conn)
+            self._drop_all_fts5_objects(conn)
             conn.execute("DELETE FROM chunks")
             conn.execute("DELETE FROM files")
-            if self.fts5_available:
-                self._create_fts5_objects(conn)
+            self._create_all_fts5_objects(conn)
             self._upsert_chunks(conn, backend, chunks)
             conn.executemany(
                 "INSERT INTO files (path, source, hash, mtime, size) VALUES (?, ?, ?, ?, ?)", files
@@ -902,6 +912,13 @@ class MemoryStorage:
                 "INSERT OR REPLACE INTO _meta(key, value) VALUES('chunker_version', ?)",
                 (str(chunker_version),),
             )
+            if self.fts5_available:
+                conn.execute("DELETE FROM _meta WHERE key = ?", (_FTS_REBUILD_PENDING,))
+            if self.trigram_fts5_available:
+                conn.execute(
+                    "INSERT OR REPLACE INTO _meta(key, value) VALUES(?, '1')",
+                    (_TRIGRAM_DONE,),
+                )
         return removed
 
     def get_chunk(self, chunk_id: str) -> Optional[MemoryChunk]:
