@@ -605,10 +605,10 @@ class WeixinChannel(ChatChannel):
         poll_api = api
         scanned_printed = False
         refresh_count = 0
-        deadline = time.time() + QR_LOGIN_TIMEOUT_S
+        deadline = time.monotonic() + QR_LOGIN_TIMEOUT_S
 
         while not self._stop_event.is_set():
-            if time.time() >= deadline:
+            if time.monotonic() >= deadline:
                 logger.warning(f"[Weixin] QR login timed out after {QR_LOGIN_TIMEOUT_S}s")
                 _console_print(i18n.t(f"\n  二维码登录超时（{QR_LOGIN_TIMEOUT_S}s），请重启后重试",
                                       f"\n  QR login timed out ({QR_LOGIN_TIMEOUT_S}s); restart and try again"))
@@ -842,7 +842,7 @@ class WeixinChannel(ChatChannel):
 
     def _mark_pending_media(self, session_id: str):
         with self._pending_media_lock:
-            self._pending_media[session_id] = time.time() + PENDING_MEDIA_WAIT_S
+            self._pending_media[session_id] = time.monotonic() + PENDING_MEDIA_WAIT_S
 
     def _clear_pending_media(self, session_id: str):
         with self._pending_media_lock:
@@ -859,7 +859,7 @@ class WeixinChannel(ChatChannel):
             deadline = self._pending_media.get(session_id)
         if not deadline:
             return
-        while time.time() < deadline:
+        while time.monotonic() < deadline:
             if file_cache.get(session_id):
                 return
             time.sleep(PENDING_MEDIA_POLL_S)
