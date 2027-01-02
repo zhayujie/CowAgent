@@ -443,6 +443,8 @@ class WecomBotChannel(ChatChannel):
         wecom_msg.stream_id = stream_id
         context["wecom_stream_id"] = stream_id
         context["on_event"] = self._make_callback_stream_callback(stream_id)
+        from agent.team_addressing import stamp_speaker_from_channel
+        stamp_speaker_from_channel(self, context, wecom_msg.content)
         self.produce(context)
 
         # First passive reply: register the stream id, WeCom will poll for updates.
