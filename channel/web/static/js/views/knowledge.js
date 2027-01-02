@@ -888,14 +888,71 @@ function deleteKnowledgeCategory(path) {
     });
 }
 
+async function previewKnowledgeReferences(body, signal, path, agentId) {
+    const details = document.createElement('span');
+    details.className = 'knowledge-delete-references';
+    details.textContent = t('knowledge_checking_links');
+    body.append(details);
+    const controller = new AbortController();
+    signal.addEventListener('abort', () => controller.abort(), {once: true});
+    const timeout = setTimeout(() => controller.abort(), 1500);
+    try {
+        const response = await fetch('/api/knowledge/action', {
+            method: 'POST', signal: controller.signal,
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({action: 'document_references', agent_id: agentId, payload: {path}}),
+        });
+        const data = await response.json();
+        if (signal.aborted) return;
+        const {paths, count, complete} = data.payload || {};
+        if (data.status !== 'success' || !Array.isArray(paths) || !Number.isInteger(count) || count < paths.length) {
+            details.textContent = t('knowledge_references_incomplete');
+            return;
+        }
+        details.textContent = '';
+        if (count) {
+            const label = complete ? (count === 1 ? t('knowledge_reference_one') : t('knowledge_reference_many'))
+                : t('knowledge_references_partial');
+            details.textContent = label.replace('{n}', count);
+        }
+        for (const source of paths) {
+            const line = document.createElement('code');
+            line.textContent = source;
+            details.append(line);
+        }
+        if (count > paths.length) details.append(t('knowledge_references_more').replace('{n}', count - paths.length));
+        if (!complete) {
+            const warning = document.createElement('span');
+            warning.textContent = t('knowledge_references_incomplete');
+            details.append(warning);
+        }
+    } catch {
+        if (!signal.aborted) details.textContent = t('knowledge_references_incomplete');
+    } finally {
+        clearTimeout(timeout);
+    }
+}
+
 function deleteKnowledgeDocument(path) {
     if (!knowledgeEditor.guard(() => deleteKnowledgeDocument(path))) return;
+    const state = _knowledgeState;
+    const agentId = viewingKnowledgeAgentId();
+    const documentRequest = _knowledgeDocumentRequest;
+    const isCurrent = () => state === _knowledgeState && agentId === viewingKnowledgeAgentId()
+        && documentRequest === _knowledgeDocumentRequest && currentView === 'knowledge';
     showConfirmDialog({
-        title: '删除文档',
-        message: `确认删除“${path}”？`,
-        okText: t('confirm_yes'),
+        title: t('knowledge_delete_title'),
+        message: path,
+        okText: t('delete'),
         cancelText: t('confirm_cancel'),
-        onConfirm: () => dispatchKnowledgeAction('delete_documents', {paths: [path]}),
+        prepare: async (body, signal) => {
+            await previewKnowledgeReferences(body, signal, path, agentId);
+            return isCurrent();
+        },
+        onConfirm: () => {
+            if (!isCurrent()) return;
+            dispatchKnowledgeAction('delete_documents', {paths: [path]});
+        },
     });
 }
 
