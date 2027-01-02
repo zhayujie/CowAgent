@@ -182,3 +182,29 @@ def test_failed_powershell_run_does_not_report_a_successful_empty_search(tmp_pat
     assert result.status == "success"
     assert result.result["match_count"] == 1
     assert result.result["matches"][0]["file"] == "notes.txt"
+
+
+def test_powershell_backend_prunes_only_below_search_root(tmp_path):
+    # A skipped directory name in an ancestor (build/) or as the explicit root
+    # (dist/) must not hide files inside the target, while skipped dirs nested
+    # beneath the root (dist/, node_modules/) remain excluded.
+    root = tmp_path / ("O" + Q + "Brien") / "build" / "a+b(1)" / "app"
+    (root / "src").mkdir(parents=True)
+    (root / "dist" / "node_modules").mkdir(parents=True)
+    (root / "src" / "main.py").write_text("MATCH = 1\n", encoding="utf-8")
+    (root / "dist" / "bundle.js").write_text("MATCH = 2\n", encoding="utf-8")
+    (root / "dist" / "node_modules" / "dep.js").write_text("MATCH = 3\n", encoding="utf-8")
+
+    tool = _powershell_tool(root)
+
+    ws = tool.execute({"pattern": "MATCH", "output_mode": "files"})
+    assert ws.status == "success", ws.result
+    assert ws.result["files"] == ["src/main.py"]
+
+    explicit_dir = tool.execute({"pattern": "MATCH", "path": "dist", "output_mode": "files"})
+    assert explicit_dir.status == "success", explicit_dir.result
+    assert explicit_dir.result["files"] == ["bundle.js"]
+
+    explicit_file = tool.execute({"pattern": "MATCH", "path": "dist/bundle.js", "output_mode": "files"})
+    assert explicit_file.status == "success", explicit_file.result
+    assert explicit_file.result["files"] == ["bundle.js"]

@@ -636,6 +636,21 @@ def test_backend_parity_skip_directory_names_are_literal(backend_tool, tmp_path)
     assert result.result["files"] == ["xidea/note.txt"]
 
 
+def test_backend_parity_ancestor_skip_dir_does_not_hide_workspace(backend_tool, tmp_path):
+    root = tmp_path / "build" / "myapp"
+    _write(root, "src/main.py", "MATCH = 1\n")
+    _write(root, "dist/ignored.js", "MATCH = 2\n")
+    backend_tool.cwd = str(root)
+
+    result = backend_tool.execute({"pattern": "MATCH", "output_mode": "files"})
+    assert result.status == "success", result.result
+    assert result.result["files"] == ["src/main.py"]
+
+    single = backend_tool.execute({"pattern": "MATCH", "path": "dist/ignored.js", "output_mode": "files"})
+    assert single.status == "success", single.result
+    assert single.result["files"] == ["ignored.js"]
+
+
 def test_backend_parity_files_mode(backend_tool, tmp_path):
     _fixture_tree(tmp_path)
     result = backend_tool.execute({"pattern": "MATCH", "output_mode": "files"})
