@@ -27,7 +27,7 @@ import json
 import re
 import time
 import uuid
-from typing import Any, Dict, Generator, Optional
+from typing import Any, Callable, Dict, Generator, Optional
 from urllib.parse import urlparse
 
 import requests
@@ -568,30 +568,41 @@ class OpenAIHTTPClient:
         Raises ``_KeepAliveOnlyStream`` once comment lines are all that has
         arrived for longer than ``STREAM_KEEPALIVE_MAX_SECONDS``.
         """
-        buf = b""
         last_data_at = time.monotonic()
+
+        def check_keepalive(line):
+            nonlocal last_data_at
+            if line.startswith(":"):
+                if time.monotonic() - last_data_at > STREAM_KEEPALIVE_MAX_SECONDS:
+                    raise _KeepAliveOnlyStream()
+            elif line:
+                last_data_at = time.monotonic()
+
+        yield from OpenAIHTTPClient._decode_sse(resp, check_keepalive)
+
+    @staticmethod
+    def _decode_sse(resp: requests.Response, on_line: Callable[[str], None]) -> Generator[str, None, None]:
+        """Join SSE data fields while letting callers monitor even comment-only streams."""
+        buf = b""
         data_lines = []
         first_line = True
         skip_lf = False
         newline = re.compile(rb"\r\n|\r|\n")
 
         def consume_line(raw_line):
-            nonlocal first_line, last_data_at
+            nonlocal first_line
             # Only the stream's initial BOM is framing. Other Unicode line
             # separators are payload and must survive inside JSON strings.
             encoding = "utf-8-sig" if first_line else "utf-8"
             first_line = False
             line = raw_line.decode(encoding, errors="replace")
+            on_line(line)
             if not line:
                 if data_lines:
                     event = "\n".join(data_lines)
                     data_lines.clear()
                     return event
-            elif line.startswith(":"):
-                if time.monotonic() - last_data_at > STREAM_KEEPALIVE_MAX_SECONDS:
-                    raise _KeepAliveOnlyStream()
-            else:
-                last_data_at = time.monotonic()
+            elif not line.startswith(":"):
                 field, _, value = line.partition(":")
                 if value.startswith(" "):
                     value = value[1:]
