@@ -1796,6 +1796,12 @@ class AgentStreamExecutor:
                         if result.get("status") == "critical_error":
                             logger.error("💥 Fatal error detected, aborting conversation")
                             final_response = result.get('result') or _t("任务执行失败", "Task execution failed")
+                            tool_result_blocks.append({
+                                "type": "tool_result",
+                                "tool_use_id": tool_call["id"],
+                                "content": redact_secrets(f"Error: {final_response}"),
+                                "is_error": True,
+                            })
                             return final_response
                         
                         # Log tool result in compact format
@@ -1857,8 +1863,32 @@ class AgentStreamExecutor:
                         raise AgentCancelledError("agent cancelled by user")
                 
                 finally:
-                    # CRITICAL: Always add tool_result to maintain message history integrity
-                    # Even if tool execution fails, we must add error results to match tool_use
+                    # CRITICAL: Always pair every tool_use in this turn with a
+                    # tool_result to maintain message history integrity, even
+                    # when execution aborts partway through a multi-tool turn.
+                    answered_ids = {
+                        block.get("tool_use_id")
+                        for block in tool_result_blocks
+                        if isinstance(block, dict) and block.get("type") == "tool_result"
+                    }
+                    missing_calls = [tc for tc in tool_calls if tc["id"] not in answered_ids]
+                    if missing_calls:
+                        logger.warning(
+                            "⚠️ Tool execution interrupted, adding error results for %d unanswered tool call(s) to maintain message history",
+                            len(missing_calls),
+                        )
+                        seen_missing = set()
+                        for tc in missing_calls:
+                            tc_id = tc["id"]
+                            if tc_id in seen_missing:
+                                continue
+                            seen_missing.add(tc_id)
+                            tool_result_blocks.append({
+                                "type": "tool_result",
+                                "tool_use_id": tc_id,
+                                "content": "Error: Tool execution was interrupted",
+                                "is_error": True,
+                            })
                     if tool_result_blocks:
                         # Add tool results to message history as user message (Claude format)
                         self.messages.append({
@@ -1868,7 +1898,7 @@ class AgentStreamExecutor:
                         
                         # Detect potential infinite loop: same tool called multiple times with success
                         # If detected, add a hint to LLM to stop calling tools and provide response
-                        if turn >= 3 and len(tool_calls) > 0:
+                        if not missing_calls and turn >= 3 and len(tool_calls) > 0:
                             tool_name = tool_calls[0]["name"]
                             args_hash = self._hash_args(tool_calls[0]["arguments"])
                             
@@ -1882,22 +1912,6 @@ class AgentStreamExecutor:
                                     f"with same args. Adding hint to LLM to provide final response."
                                 )
                                 loop_suspected = True
-                    elif tool_calls:
-                        # If we have tool_calls but no tool_result_blocks (unexpected error),
-                        # create error results for all tool calls to maintain message integrity
-                        logger.warning("⚠️ Tool execution interrupted, adding error results to maintain message history")
-                        emergency_blocks = []
-                        for tool_call in tool_calls:
-                            emergency_blocks.append({
-                                "type": "tool_result",
-                                "tool_use_id": tool_call["id"],
-                                "content": "Error: Tool execution was interrupted",
-                                "is_error": True
-                            })
-                        self.messages.append({
-                            "role": "user",
-                            "content": emergency_blocks
-                        })
 
                 self._emit_event("turn_end", {
                     "turn": turn,
