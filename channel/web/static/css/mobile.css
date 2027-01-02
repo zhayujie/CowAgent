@@ -1,0 +1,88 @@
+/* Phone layout. Loaded last, and everything but the first rule sits inside the
+   phone media query, so wider windows are not affected. */
+.mobile-only { display: none; }
+
+@media (max-width: 768px) {
+    .workspace-tab.mobile-only { display: inline-flex; }
+
+    /* ---- Top bar: secondary actions live in the avatar (or "⋯") menu ---- */
+    #app header { gap: 4px; padding-left: 8px; padding-right: 8px; }
+    #lang-selector, #theme-toggle, #docs-link, #website-link, #repo-link,
+    #timeline-toggle-btn { display: none !important; }
+    /* Entered from the workspace panel; the lit button stays as the way back. */
+    #artifacts-toggle-btn:not(.is-active) { display: none; }
+    #account-menu-wrap.hidden { display: block !important; }
+    #account-menu-wrap.hidden .account-own { display: none; }
+    #account-menu-wrap.hidden .header-overflow { border-top: 0; margin-top: 0; padding-top: 0; }
+    .header-overflow.mobile-only { display: block; margin-top: 4px; padding-top: 4px; border-top: 1px solid rgb(var(--cw-slate-200) / 0.6); }
+    .header-overflow .hidden { display: none; }
+    .header-overflow-lang { display: flex; gap: 4px; padding: 4px 8px; }
+    .header-overflow-lang button { flex: 1; padding: 4px 6px; border-radius: 6px; font-size: 12px; white-space: nowrap; }
+    .header-overflow-lang button.is-active { background: rgb(var(--cw-primary-400) / 0.15); color: rgb(var(--cw-primary-600)); font-weight: 500; }
+    #account-menu-wrap.hidden #account-btn { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; color: rgb(var(--cw-slate-500)); }
+    .approval-inbox { position: fixed; top: 56px; left: 8px; right: 8px; width: auto; max-width: none; }
+
+    /* ---- Chat ---- */
+    #welcome-subtitle br { display: none; }
+    /* Taller than a short screen, it scrolls instead of losing its top. */
+    #welcome-screen { height: auto; min-height: 100%; padding-top: 24px !important; padding-bottom: 24px; }
+
+    /* ---- Tasks: lanes stack and the page scrolls ---- */
+    #tasks-container > div:first-child { flex-wrap: wrap; gap: 12px; }
+    #tasks-container > div:first-child button { white-space: nowrap; }
+    .board-lanes { display: flex; flex-direction: column; height: auto; min-height: 0; overflow: visible; }
+    .board-lanes.is-loading { align-items: center; }
+    .board-lane-body { flex: none; overflow: visible; }
+    .board-lane-empty { display: none; }
+    .board-lane-head:last-child, .board-lane-head:has(+ .board-lane-body > .board-lane-empty:only-child) { padding-bottom: 4px; }
+    .cal-range { min-width: 0; font-size: 13px; white-space: nowrap; }
+
+    /* ---- Task page: one column, properties on demand ---- */
+    .td-shell { padding: 12px 12px 0; }
+    .td-page { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr); grid-template-areas: "back" "head" "main"; }
+    .td-page:not(.side-hidden) .td-main { display: none; }
+    .td-page .td-side { grid-area: main; align-self: start; max-height: 100%; margin-bottom: 0; }
+    .td-bar { margin-bottom: 8px; }
+    .td-head { flex-wrap: wrap; gap: 8px 12px; padding-bottom: 10px; margin-bottom: 10px; }
+    .td-head-text { flex-basis: calc(100% - 48px); }
+    .td-head-actions { margin-left: 48px; }
+    .td-title { font-size: 16px; }
+    .td-scroll { padding-right: 0; overflow-x: hidden; }
+    .td-item, .td-event { gap: 8px; }
+    .td-item-head { flex-wrap: wrap; row-gap: 0; }
+    .td-item .td-card { padding: 10px 12px; }
+    .td-notice { padding-left: 40px; }
+    .td-composer { padding: 8px 0 12px; }
+    .td-desc-body.is-folded { max-height: 120px; }
+    .td-desc { margin-bottom: 16px; }
+
+    /* Wide replies scroll inside themselves instead of widening the page. */
+    .td-card, .td-desc-body, .td-event-card, .approval-block-details { min-width: 0; overflow-wrap: anywhere; }
+    .td-activity table, .td-desc-body table, .approval-block table { display: block; max-width: 100%; overflow-x: auto; }
+    .td-activity table th, .td-activity table td, .approval-block table th, .approval-block table td { min-width: 6em; overflow-wrap: normal; }
+
+    /* ---- Menu pages ---- */
+    #memory-panel-list > div:first-child { flex-direction: column; align-items: stretch; gap: 12px; }
+    #memory-panel-list > div:first-child > div:last-child { flex-wrap: wrap; gap: 8px; }
+    #memory-panel-list > div:first-child button { white-space: nowrap; }
+    #memory-list th:nth-child(2), #memory-list td:nth-child(2),
+    #memory-list th:nth-child(3), #memory-list td:nth-child(3) { display: none; }
+    #memory-list th, #memory-list td { padding-left: 12px; padding-right: 12px; }
+    #memory-list td:first-child { overflow-wrap: anywhere; }
+    #skills-panel-list > div:nth-child(2) { flex-wrap: wrap; }
+    #skills-panel-list .config-tab { padding-left: 10px; padding-right: 10px; white-space: nowrap; }
+    .cap-action-btn { white-space: nowrap; }
+
+    /* ---- Dialogs: the footer stays inside the visible viewport ---- */
+    .fixed.inset-0 > .bg-panel { max-height: calc(100vh - 24px); max-height: calc(100dvh - 24px); }
+    .board-hrow-owner { display: none; }
+    #mcp-editor-overlay > div > div:first-child { flex-wrap: wrap; }
+    #mcp-editor-title { flex-basis: calc(100% - 52px); }
+    #skill-step-input .cap-tab { white-space: nowrap; }
+    #skill-step-input .cap-tab i { display: none; }
+    .intg-type > span:last-child { white-space: normal; }
+
+    /* ---- Approval cards: room for the note, buttons sized for a finger ---- */
+    .approval-note { min-height: 56px; }
+    .approval-block-foot .board-btn { min-height: 34px; }
+}

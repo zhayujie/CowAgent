@@ -132,7 +132,9 @@ function _timelineOpenPanel() {
     els.panel.classList.remove('hidden');
     els.btn.classList.add('is-active');
     // Below the header button, kept inside the viewport (full width on phones).
-    const b = els.btn.getBoundingClientRect();
+    // On phones the button is folded into the header menu; anchor to that instead.
+    const anchor = els.btn.offsetParent ? els.btn : document.getElementById('account-btn');
+    const b = anchor.getBoundingClientRect();
     const w = els.panel.offsetWidth;
     els.panel.style.left = `${Math.max(12, Math.min(b.left, window.innerWidth - w - 12))}px`;
     els.panel.style.top = `${b.bottom + 6}px`;
