@@ -75,6 +75,8 @@ class SchedulerService:
         self._lock = threading.Lock()
         self._execution_lock = threading.Lock()
         self._active_task_ids = set()
+        # Due occurrences that could not claim their task on the last tick.
+        self._waiting_runs = set()
         # When a run held the loop past a tick, its start time. The next tick
         # uses it to tell an occurrence we swallowed from one that expired
         # while the process was away; see _is_task_due.
@@ -91,6 +93,7 @@ class SchedulerService:
             # A fresh worker starts with no blocking run behind it, so an
             # occurrence that expired before the restart stays expired.
             self._blocked_from = None
+            self._waiting_runs.clear()
             # Each worker keeps its own stop signal so a restart cannot
             # reactivate a previous worker still finishing a callback.
             self._stop_event = threading.Event()
@@ -142,9 +145,12 @@ class SchedulerService:
         # follows a blocking run may rescue the occurrences it swallowed.
         blocked_from = self._blocked_from
         self._blocked_from = None
+        # Carry only occurrences still waiting. Deleted, disabled and edited
+        # tasks must not give a later occurrence an unlimited catch-up window.
+        waiting, self._waiting_runs = self._waiting_runs, set()
         for candidate in self.task_store.list_tasks(enabled_only=True):
             try:
-                claimed = self._claim_due_task(candidate, now, blocked_from)
+                claimed = self._claim_due_task(candidate, now, blocked_from, waiting)
                 if claimed is None:
                     continue
                 task, observed_task = claimed
@@ -183,7 +189,7 @@ class SchedulerService:
             except Exception as e:
                 logger.error(f"[Scheduler] Error processing task {candidate.get('id')}: {e}")
 
-    def _claim_due_task(self, candidate, now, blocked_from):
+    def _claim_due_task(self, candidate, now, blocked_from, waiting):
         """Use the tick snapshot to skip future tasks, then claim against live state."""
         next_run = candidate.get("next_run_at")
         if next_run:
@@ -199,9 +205,15 @@ class SchedulerService:
             if current is None or not current.get("enabled", True):
                 return None
             task = _migrate_naive_timestamps(current)
-            if self._is_task_due(task, now, blocked_from) and self._claim_task(task["id"]):
-                return task, current
-            return None
+            occurrence = (task["id"], task.get("next_run_at"))
+            if occurrence not in waiting and not self._is_task_due(task, now, blocked_from):
+                return None
+            if not self._claim_task(task["id"]):
+                # Run now can hold the claim longer than the catch-up window.
+                # This occurrence was already due while the service was awake.
+                self._waiting_runs.add(occurrence)
+                return None
+            return task, current
 
     def run_task_now(self, task_id: str) -> None:
         """Queue one immediate execution without changing the task schedule.
