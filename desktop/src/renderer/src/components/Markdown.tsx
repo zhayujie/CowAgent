@@ -66,33 +66,19 @@ _StateInline.prototype.scanDelims = function (start, canSplitWord) {
   return res
 }
 
-// Fix greedy linkify: markdown-it's linkify swallows markdown emphasis (`*`)
-// and CJK full-width punctuation glued to a URL (common in LLM output like
-// `**https://x**，中文`), turning the whole tail into one broken link. Cut the
-// URL at the first such char and spill the remainder back as plain text.
-const _GREEDY_LINK_CUT = /[*\u3000-\u303F\uFF00-\uFFEF]/
-md.core.ruler.after('linkify', 'fix_greedy_linkify', (state) => {
-  for (const blk of state.tokens) {
-    if (blk.type !== 'inline' || !blk.children) continue
-    const ch = blk.children
-    for (let i = 0; i < ch.length; i++) {
-      const open = ch[i]
-      if (open.type !== 'link_open' || open.markup !== 'linkify') continue
-      const textTok = ch[i + 1]
-      const close = ch[i + 2]
-      if (!textTok || textTok.type !== 'text' || !close || close.type !== 'link_close') continue
-      const idx = textTok.content.search(_GREEDY_LINK_CUT)
-      if (idx < 0) continue
-      const keep = textTok.content.slice(0, idx)
-      const spill = textTok.content.slice(idx)
-      textTok.content = keep
-      open.attrSet('href', keep)
-      const spillTok = new state.Token('text', '', 0)
-      spillTok.content = spill
-      ch.splice(i + 3, 0, spillTok)
-    }
-  }
-})
+// linkify takes CJK full-width punctuation and markdown emphasis (`*`) glued to a
+// URL as part of it, as in `官网：https://a.com/，文档：https://b.com/docs` or
+// `**https://a.com/x**，中文`. Let it read each of them as a space: the URL ends
+// there, the next one is found on its own, and positions in the text stay valid.
+const _LINK_END = /[*\u3000-\u303F\uFF00-\uFFEF]/g
+const _findLinks = md.linkify.match
+md.linkify.match = function (text) {
+  return _findLinks.call(this, text.replace(_LINK_END, ' '))
+}
+const _findLinkAtStart = md.linkify.matchAtStart
+md.linkify.matchAtStart = function (text) {
+  return _findLinkAtStart.call(this, text.replace(_LINK_END, ' '))
+}
 
 // Open links in a new tab safely.
 const defaultLinkOpen =
