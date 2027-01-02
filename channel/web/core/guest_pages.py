@@ -176,8 +176,8 @@ class GuestPages:
     @staticmethod
     def stream(run: GuestRun, after: int = 0, idle_timeout: float = 600) -> Iterator[bytes]:
         cursor = max(0, int(after or 0))
-        deadline = time.time() + idle_timeout
-        while time.time() < deadline:
+        deadline = time.monotonic() + idle_timeout
+        while time.monotonic() < deadline:
             with run.cond:
                 pending = run.events[cursor:]
                 if not pending and not run.finished:
@@ -190,7 +190,7 @@ class GuestPages:
                 continue
             for event in pending:
                 cursor = event["seq"]
-                deadline = time.time() + idle_timeout
+                deadline = time.monotonic() + idle_timeout
                 yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n".encode("utf-8")
                 if event.get("type") == "stream_end":
                     return
