@@ -236,6 +236,7 @@ const SEARCH_CONSOLES: Record<string, string> = {
   serpapi: 'serpapi.com',
   tinyfish: 'agent.tinyfish.ai',
   seltz: 'console.seltz.ai',
+  automatio: 'automatio.ai',
 };
 
 export const searchHelp = (id: string): string => {
