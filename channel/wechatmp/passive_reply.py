@@ -7,6 +7,7 @@ from wechatpy.replies import ImageReply, VideoReply, VoiceReply, create_reply
 import textwrap
 from bridge.context import *
 from bridge.reply import *
+from channel.file_cache import get_file_cache
 from channel.wechatmp.common import *
 from channel.wechatmp.wechatmp_channel import WechatMPChannel
 from channel.wechatmp.wechatmp_message import WeChatMPMessage
@@ -39,6 +40,9 @@ class Query:
             msg = parse_message(message)
             if msg.type in WeChatMPMessage.SUPPORTED_TYPES:
                 wechatmp_msg = WeChatMPMessage(msg, client=channel.client)
+                if cache_lone_image(wechatmp_msg):
+                    return "success"
+                attached = attach_cached_files(wechatmp_msg)
                 from_user = wechatmp_msg.from_user_id
                 content = wechatmp_msg.content
                 message_id = wechatmp_msg.msg_id
@@ -64,6 +68,8 @@ class Query:
                     if supported and context:
                         channel.running.add(from_user)
                         channel.produce(context)
+                        if attached:
+                            get_file_cache().clear(from_user)
                     else:
                         trigger_prefix = (conf().get("single_chat_prefix") or [""])[0]
                         if trigger_prefix or not supported:
