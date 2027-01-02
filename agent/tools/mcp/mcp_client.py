@@ -232,6 +232,7 @@ class McpClient:
         # An RLock lets the recovery handshake use the normal HTTP path.
         self._http_reinit_lock = threading.RLock()
         self._initialized = False
+        self._closed = False
         self._handshake_error: Optional[BaseException] = None
         # Reason the last initialize() failed, for callers that show it.
         self.last_error: Optional[str] = None
@@ -243,6 +244,7 @@ class McpClient:
     def initialize(self) -> bool:
         """Connect and perform the MCP handshake. Returns True on success."""
         self.last_error = None
+        self._closed = False
         try:
             if self.transport == "stdio":
                 if is_mobile():
@@ -407,6 +409,7 @@ class McpClient:
         self._sse_close_stream()
         self._http_protocol_version = None
         self._initialized = False
+        self._closed = True
 
     # ------------------------------------------------------------------
     # stdio transport
@@ -1474,8 +1477,15 @@ class McpClientRegistry:
 
     @staticmethod
     def _shared_client_alive(client: "McpClient") -> bool:
-        """Best-effort liveness: a stdio client whose child process has exited
-        must not be reused. Unknown/remote transports are assumed alive."""
+        """Best-effort liveness: a shut-down client, one whose handshake failed,
+        or a stdio client whose child process has exited must not be reused."""
+        if getattr(client, "_closed", False):
+            return False
+        if (
+            getattr(client, "_handshake_error", None) is not None
+            and not getattr(client, "_initialized", True)
+        ):
+            return False
         proc = getattr(client, "_proc", None)
         if proc is not None and hasattr(proc, "poll"):
             try:
@@ -1511,12 +1521,19 @@ class McpClientRegistry:
             return dict(self._clients)
 
     def shutdown_all(self) -> None:
-        """Shut down all managed clients."""
+        """Shut down all managed and shared-pool clients."""
         with self._registry_lock:
             clients = list(self._clients.values())
             self._clients.clear()
+        with self._shared_pool_lock:
+            pooled = list(self._shared_pool.values())
+            self._shared_pool.clear()
 
-        for client in clients:
+        seen = set()
+        for client in (*clients, *pooled):
+            if id(client) in seen:
+                continue
+            seen.add(id(client))
             try:
                 client.shutdown()
             except Exception as e:
