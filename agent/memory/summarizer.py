@@ -14,6 +14,7 @@ import threading
 from typing import Optional, Callable, Any, List, Dict
 from pathlib import Path
 from datetime import date, datetime
+from agent.memory.hindsight import HindsightMemory
 from common.atomic_write import write_text_atomic
 from common.log import logger
 from common.timezone import now_in_timezone
@@ -293,6 +294,7 @@ class MemoryFlushManager:
         llm_model: Optional[Any] = None,
     ):
         self.workspace_dir = workspace_dir
+        self.hindsight = HindsightMemory.for_workspace(workspace_dir)
         self.llm_model = llm_model
         
         self.memory_dir = workspace_dir / "memory"
@@ -539,10 +541,13 @@ class MemoryFlushManager:
                 f.write(f"\n{header}\n\n{summary}\n")
             logger.info(f"[MemoryFlush] Wrote daily memory to {daily_file.name} (reason={reason}, chars={len(summary)})")
             self.last_flush_timestamp = now
-            return True
         except Exception as e:
             logger.warning(f"[MemoryFlush] Failed to write daily summary (reason={reason}): {e}")
             return False
+
+        if not user_id and self.hindsight:
+            self.hindsight.retain(summary, now.isoformat())
+        return True
 
     @staticmethod
     def _clean_summary_output(raw: str) -> str:
