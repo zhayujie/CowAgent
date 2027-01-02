@@ -138,6 +138,12 @@ class BaseTool:
     # only for work that is independent by construction and slow enough that
     # queueing it is the dominant cost.
     parallel_safe: bool = False
+    # Whether a stop may leave this tool's call running and move on without it.
+    # For blocking calls that cannot be interrupted - a long HTTP request - and
+    # whose only effect is the result they return: the agent loop then returns
+    # at once instead of waiting the call out, and drops whatever it produces
+    # later. Never turn this on for a tool that changes something.
+    abandon_on_cancel: bool = False
     # Whether results carry text written by a third party (web pages, search
     # results, remote services) rather than by the user or this machine. Such
     # results can be marked as data before the model reads them; see

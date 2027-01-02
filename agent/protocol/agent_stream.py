@@ -752,6 +752,8 @@ class AgentStreamExecutor:
         self.tools = {tool.name: tool for tool in tools} if isinstance(tools, list) else tools
         self.max_turns = max_turns
         self.on_event = on_event
+        # Calls a stop left running on purpose; whatever they do later is dropped.
+        self._abandoned_calls = set()
         self.max_context_turns = max_context_turns
         self.cancel_event = cancel_event
         self.steer_inbox = steer_inbox
@@ -1053,6 +1055,8 @@ class AgentStreamExecutor:
     def _emit_event(self, event_type: str, data: dict = None):
         """Emit event"""
         if self.on_event:
+            if data and data.get("tool_call_id") in self._abandoned_calls:
+                return
             try:
                 self.on_event({
                     "type": event_type,
@@ -1759,6 +1763,8 @@ class AgentStreamExecutor:
                                 already_run.update(self._run_parallel_calls(tool_calls[call_index:]))
                         if tool_call["id"] in already_run:
                             result = already_run[tool_call["id"]]
+                        elif self._abandon_on_cancel(tool_call):
+                            result = self._run_abandonable(tool_call)
                         else:
                             result = self._execute_tool(tool_call)
                         tool_results.append(result)
@@ -3080,12 +3086,40 @@ class AgentStreamExecutor:
                     f"{len(pending)} call(s) abandoned"
                 )
                 break
+        self._abandoned_calls.update(pending)
         for call_id in pending:
             results[call_id] = {
                 "status": "error",
                 "result": "This call was still running when the turn was cancelled; its result was discarded.",
             }
         return results
+
+    def _abandon_on_cancel(self, tool_call: Dict) -> bool:
+        """Whether a stop may leave this call running (needs a cancel flag to watch)."""
+        if self.cancel_event is None or "_parse_error" in tool_call:
+            return False
+        return bool(getattr(self.tools.get(tool_call["name"]), "abandon_on_cancel", False))
+
+    def _run_abandonable(self, tool_call: Dict) -> Dict[str, Any]:
+        """Run one call so that a stop does not have to wait for it.
+
+        Meant for tools marked ``abandon_on_cancel``: blocking calls that cannot
+        be interrupted and whose only product is their result. The call runs on
+        a worker against its own copy of the tool, and the wait polls the
+        cancel flag like the parallel path does. On a stop the worker is left to
+        finish on its own: its result is never read, and the events it would
+        still send are dropped, so the next message in the session is not held
+        up by it.
+        """
+        ctx = contextvars.copy_context()
+        pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="abandonable-tool")
+        try:
+            future = pool.submit(
+                ctx.run, self._execute_tool, tool_call, copy.copy(self.tools[tool_call["name"]])
+            )
+            return self._collect_parallel_results({tool_call["id"]: future})[tool_call["id"]]
+        finally:
+            pool.shutdown(wait=False)
 
     def _execute_tool(self, tool_call: Dict, tool_override: Optional[BaseTool] = None) -> Dict[str, Any]:
         """

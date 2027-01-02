@@ -387,6 +387,7 @@ class WebFetch(BaseTool):
     """Tool for fetching web pages and remote document files"""
 
     name: str = "web_fetch"
+    abandon_on_cancel: bool = True
     external_content: bool = True
     description: str = (
         "Fetch content from a http/https URL. For web pages, extracts readable text. "

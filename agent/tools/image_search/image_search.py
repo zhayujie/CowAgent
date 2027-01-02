@@ -148,6 +148,7 @@ class ImageSearch(BaseTool):
     """Search images by text or by a reference image."""
 
     name: str = "image_search"
+    abandon_on_cancel: bool = True
     external_content: bool = True
     description: str = (
         "Search the web for images by text (`query`) or by a reference image (`image`). "

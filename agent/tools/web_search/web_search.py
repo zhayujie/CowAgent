@@ -179,6 +179,7 @@ class WebSearch(BaseTool):
     """Tool for searching the web across multiple providers."""
 
     name: str = "web_search"
+    abandon_on_cancel: bool = True
     external_content: bool = True
     description: str = "Search the web for real-time information. Returns titles, URLs, and snippets."
 
