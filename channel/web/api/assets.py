@@ -50,6 +50,21 @@ def _unavailable() -> str:
     return _error("Asset history is not available on this device", "unavailable")
 
 
+def _history(service, scope):
+    """The history a request is about: the assets', or with ``scope=workspace``
+    that of the other workspace files the user listed."""
+    from agent.assets.repo import AssetError
+
+    if not scope:
+        return service.repo
+    if scope != "workspace":
+        raise AssetError("Unknown scope", "invalid")
+    repo = service.workspace()
+    if repo is None:
+        raise AssetError("No workspace paths are recorded; set assets_workspace_paths", "workspace_off")
+    return repo
+
+
 def _sha(value: str) -> bytes:
     value = str(value or "").strip().lower()
     if not _SHA.match(value):
@@ -115,42 +130,51 @@ class AssetsSyncHandler:
 
 
 class AssetsLogHandler:
-    """GET ?limit=&offset=&path=: versions, newest first."""
+    """GET ?limit=&offset=&path=&scope=: versions, newest first. ``workspace``
+    tells whether there is a history of other workspace files to ask for."""
 
     def GET(self):
         _require_auth()
         service = _service()
         if service is None:
             return _unavailable()
-        params = web.input(limit="30", offset="0", path="")
+        params = web.input(limit="30", offset="0", path="", scope="")
         limit = _int(params.limit, 30, 1, 100)
         offset = _int(params.offset, 0, 0, 100000)
         path = str(params.path or "").strip()
+        from agent.assets.repo import AssetError
+
         try:
+            repo = _history(service, params.scope)
             if offset == 0:
-                service.repo.snapshot()
-            versions, more = service.repo.log(limit=limit, offset=offset, path=path)
+                repo.snapshot()
+            versions, more = repo.log(limit=limit, offset=offset, path=path)
+            workspace = service.workspace() is not None
+        except AssetError as e:
+            return _error(str(e), e.reason or "error")
         except Exception as e:
             logger.error(f"[Assets] History failed: {e}")
             return _error(str(e), "error")
-        return _ok(versions=versions, more=more)
+        return _ok(versions=versions, more=more, workspace=workspace)
 
 
 class AssetsVersionHandler:
     """GET: one version with its diff (?diffs=0: only the files it changed;
-    ?path=: how that one file changed). POST {action: revert}: undo it."""
+    ?path=: how that one file changed). POST {action: revert}: undo it.
+    Both take the log's ``scope``."""
 
     def GET(self, sha):
         _require_auth()
         service = _service()
         if service is None:
             return _unavailable()
-        params = web.input(path="", diffs="1")
+        params = web.input(path="", diffs="1", scope="")
         path = str(params.path or "").strip()
         try:
+            repo = _history(service, params.scope)
             if path:
-                return _ok(file=service.repo.file_diff(_sha(sha), path))
-            return _ok(version=service.repo.detail(_sha(sha), diffs=params.diffs != "0"))
+                return _ok(file=repo.file_diff(_sha(sha), path))
+            return _ok(version=repo.detail(_sha(sha), diffs=params.diffs != "0"))
         except Exception as e:
             return _error(str(e), "not_found")
 
@@ -161,10 +185,11 @@ class AssetsVersionHandler:
             return _unavailable()
         from agent.assets.repo import AssetError, LocalChanged
 
-        if _body().get("action") != "revert":
+        data = _body()
+        if data.get("action") != "revert":
             return _error("Unknown action", "invalid")
         try:
-            new = service.repo.revert(_sha(sha))
+            new = _history(service, data.get("scope")).revert(_sha(sha))
         except AssetError as e:
             return _error(str(e), e.reason, paths=e.paths)
         except LocalChanged:
@@ -172,12 +197,13 @@ class AssetsVersionHandler:
         except Exception as e:
             logger.error(f"[Assets] Revert failed: {e}")
             return _error(str(e), "error")
-        service.after_local_change()
+        if not data.get("scope"):
+            service.after_local_change()
         return _ok(version=new.decode("ascii") if new else "")
 
 
 class AssetsRestoreHandler:
-    """POST {path, version}: put one file back as it was in that version."""
+    """POST {path, version, scope}: put one file back as it was in that version."""
 
     def POST(self):
         _require_auth()
@@ -188,7 +214,8 @@ class AssetsRestoreHandler:
 
         data = _body()
         try:
-            new = service.repo.restore(str(data.get("path") or ""), _sha(data.get("version")))
+            new = _history(service, data.get("scope")).restore(
+                str(data.get("path") or ""), _sha(data.get("version")))
         except AssetError as e:
             return _error(str(e), e.reason)
         except LocalChanged:
@@ -196,7 +223,8 @@ class AssetsRestoreHandler:
         except Exception as e:
             logger.error(f"[Assets] Restore failed: {e}")
             return _error(str(e), "error")
-        service.after_local_change()
+        if not data.get("scope"):
+            service.after_local_change()
         return _ok(version=new.decode("ascii") if new else "")
 
 

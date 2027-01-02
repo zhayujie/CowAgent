@@ -160,8 +160,16 @@ class AssetRepo:
     def blob(self, sha: Optional[bytes]) -> Optional[bytes]:
         return self.store[sha].data if sha else None
 
+    def files(self, unread: set) -> Iterable[Tuple[str, Path]]:
+        """What this history records, as it is on disk now."""
+        return manifest.iter_assets(self.root, unread)
+
+    def covers(self, rel: str) -> bool:
+        """Whether ``rel`` names a place this history records and may write."""
+        return manifest.is_asset_path(rel)
+
     def _abs(self, rel: str) -> Path:
-        if not manifest.is_asset_path(rel):
+        if not self.covers(rel):
             raise AssetError(f"Not an asset path: {rel}", "bad_path")
         path = self.root.joinpath(*rel.split("/"))
         root = os.path.realpath(self.root)
@@ -181,7 +189,7 @@ class AssetRepo:
         unread = set()
         total = over_cap = 0
         started_ns = time.time_ns()
-        for rel, path in manifest.iter_assets(self.root, unread):
+        for rel, path in self.files(unread):
             try:
                 st = path.lstat()
             except OSError:
@@ -286,7 +294,7 @@ class AssetRepo:
         (an Agent's shared knowledge). Files there are neither written nor
         recorded as deleted, so removing an Agent here leaves it alone on
         the other devices."""
-        if not manifest.is_asset_path(rel):
+        if not self.covers(rel):
             return True
         parts = rel.split("/")
         prefix = ""
@@ -303,6 +311,10 @@ class AssetRepo:
                 cache[key] = path.is_symlink() or (key == prefix and not path.is_dir())
             if cache[key]:
                 return True
+        return False
+
+    def _may_be_empty(self) -> bool:
+        """Whether finding no files at all can be recorded as deletions."""
         return False
 
     def _disk_entry(self, rel: str) -> Optional[Tuple[int, bytes]]:
@@ -346,7 +358,7 @@ class AssetRepo:
             previous = self._deferred()
             deferred = previous.intersection(old)
             new = self._scan(old, deferred)
-            if old and not new:
+            if old and not new and not self._may_be_empty():
                 # The workspace is gone or unreadable (an unmounted drive, a
                 # wiped folder); recording that would delete it everywhere.
                 raise AssetError("No assets found in the workspace", "workspace_empty")
@@ -386,7 +398,8 @@ class AssetRepo:
         """Bring the files on disk from ``old`` to ``new``. Raises
         ``LocalChanged`` before writing anything when a file is no longer
         what ``old`` says."""
-        changed = sorted(p for p in set(old) | set(new) if old.get(p) != new.get(p))
+        # Deletions first: a folder may have to go before a file takes its name.
+        changed = sorted((p for p in set(old) | set(new) if old.get(p) != new.get(p)), key=lambda p: (p in new, p))
         # A version from elsewhere may name paths that are not assets here,
         # or lie where this device keeps none; they stay in history only.
         cache: Dict[str, bool] = {}

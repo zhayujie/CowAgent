@@ -23,6 +23,7 @@ These files are recorded for the default agent and every other agent on the team
 - Conversations, task records, config files, credentials and `.env`
 - Data of guests and end users
 - Hidden files, temporary files and any single file over 5 MB
+- Other files in the workspace, unless you list them (see [Workspace files](#workspace-files))
 
 ## When versions are made
 
@@ -40,6 +41,23 @@ Click **Change history** at the top of the **Memory** or **Knowledge** page, or 
 - **File history**: shows the changes to one file only.
 
 Undos and restores are recorded as new versions too, so they can be undone as well.
+
+## Workspace files
+
+To also record other files in the workspace, such as code an agent works on, list their paths in `config.json`:
+
+```json
+{
+  "assets_workspace_paths": ["projects", "scripts/*.py"]
+}
+```
+
+Paths are relative to each agent's workspace. A folder covers everything under it, and `*`, `?` and `**` work as wildcards. Use `["*"]` for the whole workspace.
+
+- A version is made when an agent finishes a turn, whichever tool changed the files, and at the regular checks.
+- In the Web Console, the change history then has a **Workspace files** tab, with the same diffs, undo and restore.
+- This history is kept in `system/assets/workspace.git` and is never synced to other devices.
+- Hidden files, `config.json`, `mcp.json`, private keys, databases, and folders such as `node_modules` and `.venv` are never recorded. A secret written in any other file is, so list only paths you want a copy of.
 
 ## Configuration
 
