@@ -429,7 +429,16 @@ def docx_blocks(file_path):
         from docx import Document
     except ImportError:
         return _plain_docx_body(file_path)
-    document = Document(file_path)
+    try:
+        document = Document(file_path)
+    except ValueError:
+        # python-docx refuses a macro-enabled .docm by its content type alone ("is not
+        # a Word file"), although its document XML is the same as a .docx's. Any
+        # other package keeps python-docx's error.
+        with _open_package(file_path) as archive:
+            if "word/document.xml" not in archive.namelist():
+                raise
+        return _plain_docx_body(file_path)
     notes = _number_docx_notes(document.element.body, file_path)
     return list(iter_docx_body_text(document)) + notes
 
