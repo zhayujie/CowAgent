@@ -24,6 +24,8 @@ import stat
 import uuid
 
 _IN_PLACE_ERRNOS = (errno.EBUSY, errno.EXDEV, errno.EACCES, errno.EPERM)
+# FAT, exFAT and some network mounts have no hard links; Android denies them to apps (EACCES).
+_NO_LINK_ERRNOS = (errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS, errno.EPERM, errno.EACCES)
 
 
 def write_text_atomic(path, text: str, encoding: str = "utf-8", newline=None) -> None:
@@ -52,11 +54,26 @@ def create_text_exclusive(path, text: str, encoding: str = "utf-8", newline=None
             try:
                 os.link(staged, path)
             except OSError as exc:
-                if exc.errno not in (errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS, errno.EPERM):
+                if exc.errno not in _NO_LINK_ERRNOS:
                     raise
                 _copy_exclusive(staged, path)
     finally:
         _remove_quietly(staged)
+
+
+def move_exclusive(source, path) -> None:
+    """Move a file, raising FileExistsError if the new name was taken."""
+    try:
+        os.link(source, path)
+    except OSError as exc:
+        if exc.errno not in _NO_LINK_ERRNOS:
+            raise
+        _copy_exclusive(source, path)
+        try:
+            shutil.copystat(source, path)
+        except OSError:
+            pass
+    os.unlink(source)
 
 
 def _copy_exclusive(staged, path) -> None:
