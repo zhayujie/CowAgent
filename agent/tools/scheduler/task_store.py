@@ -30,7 +30,8 @@ def _lock_for_path(store_path: str):
 
 def _read_tasks(path: str):
     """Return ``(raw_text, tasks)`` from a store file, raising if it is unusable."""
-    with open(path, 'r', encoding='utf-8') as f:
+    # utf-8-sig: Notepad may start a hand-edited file with a BOM.
+    with open(path, 'r', encoding='utf-8-sig') as f:
         text = f.read()
     data = json.loads(text)
     tasks = data.get("tasks") if isinstance(data, dict) else None
