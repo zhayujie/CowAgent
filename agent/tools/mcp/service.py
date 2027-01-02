@@ -90,9 +90,14 @@ def _string_list(value: Any, field: str) -> list:
     for item in value:
         if item is None:
             continue
-        text = str(item).strip()
-        if text:
-            out.append(item if isinstance(item, str) else str(item))
+        # Each list element is one argv entry. Empty strings are valid values,
+        # such as --prefix "", and removing one would shift the following arguments.
+        if isinstance(item, str):
+            out.append(item)
+        else:
+            text = str(item).strip()
+            if text:
+                out.append(str(item))
     return out
 
 
