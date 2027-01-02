@@ -83,6 +83,6 @@ API Key 填在「环境变量」中，也可点击「关联 CowAgent 的模型 K
 
 被拒绝的操作会附在结果中返回。启动时会将外部 Agent 切换到需要询问的会话模式（如 Claude Code 的 `default`），无法切换时拒绝启动。
 
-开启 `agent_security.sandbox` 后，外部进程运行在系统沙箱中，只能写入工作目录和其状态目录（如 `~/.claude`），网络访问不受 `sandbox_network` 限制。
+开启 `agent_security.sandbox` 后，外部进程运行在系统沙箱中，只能写入工作目录和其状态目录（如 `~/.claude`），网络访问不受 `sandbox_network` 限制。在 Windows 上，即使开启 `sandbox_mxc`，外部 Agent 也始终不在沙箱中运行；上述审批仍然有效。
 
 CowAgent 自身的凭证（`~/.cow/.env` 中的变量、配置中的 API Key）不会传给外部进程，除非在 `env` 中通过 `${变量名}` 显式引用。控制台中的环境变量值会打码显示。

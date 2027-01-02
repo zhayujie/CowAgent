@@ -172,6 +172,10 @@ def start(command: str, cwd: str, env: dict, temp_script: Optional[str] = None,
     reader = threading.Thread(target=_drain, args=(job, process.stdout), daemon=True)
     job.readers.append(reader)
     reader.start()
+    close = getattr(argv, "close", None)
+    if close:
+        # The Windows sandbox keeps folders open while the command runs.
+        threading.Thread(target=lambda: (process.wait(), close()), daemon=True).start()
 
     with _lock:
         _evict_finished(owner)

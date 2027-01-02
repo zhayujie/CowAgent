@@ -10,8 +10,10 @@ import subprocess
 import tempfile
 import threading
 import time
+from contextlib import suppress
 from typing import Dict, Any, Tuple
 
+from agent.security.mxc import SandboxRefused, refused
 from agent.tools.base_tool import BaseTool, ToolResult
 from agent.tools.bash import background, exit_codes
 from agent.tools.bash.decode import decode_output
@@ -318,7 +320,13 @@ SAFETY:
                 if self.windows_shell == "cmd" and command and not command.strip().lower().startswith("chcp"):
                     command = f"chcp 65001 >nul 2>&1 & {command}"
 
-            sandboxed = self._sandboxed(command)
+            try:
+                sandboxed = self._sandboxed(command, env)
+            except SandboxRefused as e:
+                if temp_script_path:
+                    with suppress(OSError):
+                        os.remove(temp_script_path)
+                return ToolResult.fail(f"Error: {e}")
 
             if run_in_background:
                 # Ownership of temp_script_path passes to the registry - the
@@ -364,8 +372,9 @@ SAFETY:
             logger.debug(f"[Bash] Stdout length: {len(result.stdout)}")
             logger.debug(f"[Bash] Stderr length: {len(result.stderr)}")
             
-            # Workaround for exit code 126 with no output
-            if isinstance(command, str) and result.returncode == 126 and not result.stdout and not result.stderr:
+            # Workaround for exit code 126 with no output. Not in MXC, where the retry
+            # would replace the result with an error of the launcher.
+            if not (self._IS_WIN and sandboxed) and isinstance(command, str) and result.returncode == 126 and not result.stdout and not result.stderr:
                 logger.warning("[Bash] Exit 126 with no output - trying alternative execution method")
                 # Try using argument list instead of shell=True
                 import shlex
@@ -374,7 +383,7 @@ SAFETY:
                     if len(parts) > 0:
                         logger.info(f"[Bash] Retrying with argument list: {parts[:3]}...")
                         raw = subprocess.run(
-                            self._sandboxed(parts) or parts,
+                            self._sandboxed(parts, env) or parts,
                             cwd=self.cwd,
                             stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE,
@@ -443,10 +452,13 @@ SAFETY:
                         "commands. Manage API keys with the env_config tool; do not try to read these "
                         "files another way."
                     )
-                elif sandboxed and re.search(r"Operation not permitted|Read-only file system", output):
+                elif sandboxed and (re.search(r"Operation not permitted|Read-only file system", output)
+                                    or refused(output)):
+                    # cmd.exe does not say which path it was refused.
+                    hides = " It also hides credential files." if self._IS_WIN else ""
                     output_text += (
                         "\n\nThis command ran in the OS sandbox of the session's permission mode, which blocks "
-                        "writes outside the writable directories and to protected files. Do not try to work "
+                        f"writes outside the writable directories and to protected files.{hides} Do not try to work "
                         "around it; tell the user what was blocked and that a wider permission mode is needed."
                     )
                 return ToolResult.fail({
@@ -545,15 +557,16 @@ SAFETY:
             logger.warning(f"[Bash] git settings skipped: {e}")
         return {}
 
-    def _sandboxed(self, command):
+    def _sandboxed(self, command, env):
         """``command`` wrapped in the OS sandbox when the user turned it on,
-        else None to run it as before. Never stops a command from running."""
-        if self._IS_WIN:
-            return None
+        else None to run it as before. Only MXC on Windows, which is turned on
+        separately, stops a command from running (``SandboxRefused``)."""
         try:
             from agent.security import sandbox
 
-            return sandbox.wrap(command, getattr(self, "context", None), cwd=self.cwd)
+            return sandbox.wrap(command, getattr(self, "context", None), cwd=self.cwd, env=env)
+        except SandboxRefused:
+            raise
         except Exception as e:
             logger.warning(f"[Bash] sandbox skipped: {e}")
             return None

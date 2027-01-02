@@ -16,6 +16,7 @@ CONFIG_KEY = "agent_security"
 DEFAULTS: Dict[str, Any] = {
     "mark_external_content": False,
     "sandbox": False,
+    "sandbox_mxc": False,
     "sandbox_network": True,
     "sandbox_hidden_paths": [],
 }

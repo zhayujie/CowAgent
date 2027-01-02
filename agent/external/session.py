@@ -379,6 +379,10 @@ class ExternalSession:
         try:
             from agent.security import sandbox
 
+            if sandbox.mxc_on():
+                logger.warning("[ExternalAgent] agent_security.sandbox_mxc covers shell commands only; "
+                               "this agent runs without the sandbox")
+                return argv
             state_dirs = [os.path.expanduser(p) for p in self.spec.writable]
             boundary = _Boundary(self.mode, self.cwd, state_dirs, self._protected, self.write_roots)
             wrapped = sandbox.wrap(argv, boundary, cwd=self.cwd, network=True)

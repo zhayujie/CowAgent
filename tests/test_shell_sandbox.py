@@ -350,7 +350,7 @@ def test_refusal_of_a_similar_name_is_not_a_hidden_path(tmp_path, monkeypatch):
 def _refused_bash(monkeypatch, cwd, stderr):
     tool = Bash({"cwd": str(cwd)})
     tool.context = _agent(roots=[str(cwd)])
-    monkeypatch.setattr(tool, "_sandboxed", lambda command: ["sandboxed", command])
+    monkeypatch.setattr(tool, "_sandboxed", lambda command, env: ["sandboxed", command])
     monkeypatch.setattr(tool, "_run_streaming", lambda *a: SimpleNamespace(returncode=1, stdout="", stderr=stderr))
     return tool.execute({"command": "true"})
 

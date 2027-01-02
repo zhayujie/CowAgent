@@ -19,7 +19,8 @@ sandbox covers. ``sandbox_network: false`` also cuts outbound
 network access. macOS uses Seatbelt (``sandbox-exec``), Linux uses
 bubblewrap (``bwrap``). Where neither works (Windows, a container without
 user namespaces, bwrap not installed) commands run exactly as they would
-without the setting, and the reason is logged once.
+without the setting, and the reason is logged once. On Windows,
+``sandbox_mxc`` turns on Microsoft MXC instead (see ``agent.security.mxc``).
 
 Only shell commands are covered: file tools are checked by the permission
 module, and the python tool runs in-process.
@@ -34,10 +35,11 @@ import subprocess
 import sys
 import tempfile
 import threading
-from typing import Any, List, Optional, Sequence, Tuple, Union
+from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 from common.log import logger
 
+from agent.security import mxc
 from agent.security.settings import security_settings
 
 SANDBOX_EXEC = "/usr/bin/sandbox-exec"
@@ -78,14 +80,17 @@ def _temp_dirs() -> List[str]:
     return _unique(_real(d) for d in dirs)
 
 
-def boundary(agent: Any) -> Optional[dict]:
+def boundary(agent: Any, strict: bool = False) -> Optional[dict]:
     """Writable and protected paths for ``agent``'s session, or None when the
-    session is in full-access mode or its mode cannot be read."""
+    session is in full-access mode or its mode cannot be read. ``strict``
+    raises when the mode or the protected paths cannot be read."""
     try:
         from agent.permission import FULL_ACCESS, READ_ONLY
 
         mode = agent.effective_permission_mode()
     except Exception as e:
+        if strict:
+            raise
         logger.debug(f"[Sandbox] permission mode unavailable: {e}")
         return None
     if mode == FULL_ACCESS:
@@ -99,6 +104,8 @@ def boundary(agent: Any) -> Optional[dict]:
     try:
         protected = [_real(p) for p in agent.protected_paths()]
     except Exception:
+        if strict:
+            raise
         protected = []
     return {"mode": mode, "writable": _unique(writable), "protected": _unique(protected)}
 
@@ -157,7 +164,7 @@ def mentions_hidden(text: str, cwd: Optional[str] = None) -> bool:
             return False
         base = cwd or os.getcwd()
         for line in text.splitlines():
-            if "Permission denied" not in line and "Operation not permitted" not in line:
+            if "Permission denied" not in line and "Operation not permitted" not in line and not mxc.refused(line):
                 continue
             for candidate in _refused_candidates(line):
                 path = _real(os.path.join(base, os.path.expanduser(candidate)))
@@ -322,30 +329,48 @@ def _bwrap_works(bwrap: str) -> bool:
 # Entry point
 # ---------------------------------------------------------------------------
 
+def mxc_on() -> bool:
+    """Whether shell commands run in MXC, or not at all."""
+    settings = security_settings()
+    return sys.platform == "win32" and settings["sandbox"] and settings["sandbox_mxc"]
+
+
 def wrap(
     command: Union[str, List[str]],
     agent: Any,
     cwd: Optional[str] = None,
     network: Optional[bool] = None,
+    env: Optional[Dict[str, str]] = None,
 ) -> Optional[List[str]]:
     """The argv that runs ``command`` inside the sandbox, or None to run it
     exactly as before (setting off, full-access session, or no sandbox
     available on this machine). A string runs through ``/bin/sh -c`` as
     ``shell=True`` would; a list runs as-is. ``network`` overrides the
-    ``sandbox_network`` setting for a process that cannot work offline."""
+    ``sandbox_network`` setting for a process that cannot work offline.
+
+    With ``sandbox_mxc`` on Windows, ``env`` is the environment the argv is
+    started with, which this adds to, and ``mxc.SandboxRefused`` is raised
+    when the command must not run."""
     settings = security_settings()
-    if not settings.get("sandbox") or agent is None:
+    if not settings.get("sandbox"):
+        if sys.platform == "win32" and settings.get("sandbox_mxc"):
+            _log_once("mxc-alone", "[Sandbox] agent_security.sandbox_mxc does nothing unless sandbox is on too")
+        return None
+    if network is None:
+        network = settings.get("sandbox_network") is not False
+    if mxc_on():
+        return mxc.wrap(command, agent, cwd, network, {} if env is None else env)
+    if agent is None:
         return None
     if sys.platform == "win32":
-        _log_once("platform", "[Sandbox] not supported on Windows; shell commands run without the sandbox")
+        _log_once("platform", "[Sandbox] off on Windows unless agent_security.sandbox_mxc is on too; shell commands "
+                              f"run without the sandbox. It uses Microsoft MXC, which sends telemetry: see {mxc.DOCS}")
         return None
     try:
         bounds = boundary(agent)
         if bounds is None:
             return None
         inner = [SHELL, "-c", command] if isinstance(command, str) else list(command)
-        if network is None:
-            network = settings.get("sandbox_network") is not False
         hidden = hidden_paths([*bounds["writable"], *([cwd] if cwd else [])])
         if sys.platform == "darwin":
             if not os.path.exists(SANDBOX_EXEC):
