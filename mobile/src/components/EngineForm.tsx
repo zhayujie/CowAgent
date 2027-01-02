@@ -48,6 +48,7 @@ const ENGINE_NAMES: Record<string, string> = {
   codex: 'Codex',
   gemini: 'Gemini CLI',
   opencode: 'OpenCode',
+  antigravity: 'Antigravity',
 };
 // Variables each preset may read, so switching engines drops the previous one's keys.
 const ENGINE_ENV_NAMES: Record<string, string[]> = {
@@ -81,6 +82,7 @@ interface CheckResult {
   program?: string;
   installable?: boolean;
   npm?: boolean;
+  install_hint?: string;
   fallback?: boolean;
   login?: string;
   env_keys?: string[];
@@ -730,7 +732,11 @@ function StatusRow({
       text = trf('engine_not_installed', {program: r.program ?? ''});
       installable = !!r.installable;
       if (!installable) {
-        extra = (r.npm ?? catalog?.npm) ? tr('engine_not_on_path') : tr('engine_need_npm');
+        if (r.install_hint) {
+          extra = trf('engine_install_hint', {command: r.install_hint});
+        } else {
+          extra = (r.npm ?? catalog?.npm) ? tr('engine_not_on_path') : tr('engine_need_npm');
+        }
       }
       if (r.fallback) {
         dot = t.warn;

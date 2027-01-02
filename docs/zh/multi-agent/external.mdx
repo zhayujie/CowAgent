@@ -17,8 +17,8 @@ description: "将 Claude Code、Codex、Gemini CLI、OpenCode 等外部 Agent �
 
 在「智能体团队」中点击「创建智能体」，在「Agent 引擎」中选择外部 Agent：
 
-1. 选择 Claude Code、Codex、Gemini CLI、OpenCode，或通过「自定义命令」填写其他支持 ACP 的程序（如 `goose acp`）。
-2. 点击「检测」确认是否可用。未安装时可「一键安装」（需要 Node.js）；未登录时见下方 [登录](#login)。
+1. 选择 Claude Code、Codex、Gemini CLI、OpenCode、Antigravity，或通过「自定义命令」填写其他支持 ACP 的程序（如 `goose acp`）。
+2. 点击「检测」确认是否可用。未安装时可「一键安装」（需要 Node.js），Antigravity 请运行提示的安装命令；未登录时见下方 [登录](#login)。
 3. 按需设置工作目录、默认权限和环境变量后创建。
 
 <img src="https://cdn.link-ai.tech/doc/external-agent-v2-zh.png" alt="创建外部 Agent" width="340" />
@@ -35,8 +35,11 @@ description: "将 Claude Code、Codex、Gemini CLI、OpenCode 等外部 Agent �
 | Codex | 点击「用 ChatGPT 登录」，在浏览器打开链接并输入代码 | `OPENAI_API_KEY` |
 | Gemini CLI | 终端运行 `gemini`，选择 Login with Google | `GEMINI_API_KEY` |
 | OpenCode | 终端运行 `opencode auth login` | — |
+| Antigravity | 终端运行 `agy acp --login`，粘贴授权码 | — |
 
 API Key 填在「环境变量」中，也可点击「关联 CowAgent 的模型 Key」复用已配置的 Key。
+
+Antigravity 通过官方 [Antigravity CLI](https://antigravity.google/docs/cli/acp/)（`agy`，1.5.16 及以上）运行，使用其自身的登录和额度，CowAgent 不读取其凭证。个人订阅仅限本人使用，请勿将接入了自己订阅的 CowAgent 开放给他人，详见 Google 的[服务条款](https://antigravity.google/terms/)。
 
 外部 Agent 不能作为默认 Agent 或单独绑定 IM 渠道，但可以作为渠道团队的成员。其技能、知识库和核心文件由外部程序自行管理，不在详情页中显示。
 
@@ -60,7 +63,7 @@ API Key 填在「环境变量」中，也可点击「关联 CowAgent 的模型 K
 | 字段 | 说明 |
 | --- | --- |
 | `protocol` | 接入协议，目前为 `acp` |
-| `preset` | 内置预设：`claude-code`、`codex`、`gemini`、`opencode` |
+| `preset` | 内置预设：`claude-code`、`codex`、`gemini`、`opencode`、`antigravity` |
 | `command` / `args` | 不使用预设时，指定启动 ACP 服务的命令，如 `"command": ["goose", "acp"]` |
 | `cwd` | 工作目录。默认使用会话绑定的项目目录，未绑定时使用该 Agent 的工作空间 |
 | `permission_mode` | 权限上限：`read-only`、`workspace-write`（默认）、`full-access` |
@@ -82,6 +85,8 @@ API Key 填在「环境变量」中，也可点击「关联 CowAgent 的模型 K
 - 每次放行只对当次操作有效。
 
 被拒绝的操作会附在结果中返回。启动时会将外部 Agent 切换到需要询问的会话模式（如 Claude Code 的 `default`），无法切换时拒绝启动。
+
+外部程序自身设置中已允许的操作（如 Antigravity `settings.json` 中的 `permissions` 规则）会直接执行而不请求许可，CowAgent 不会检查。
 
 开启 `agent_security.sandbox` 后，外部进程运行在系统沙箱中，只能写入工作目录和其状态目录（如 `~/.claude`），网络访问不受 `sandbox_network` 限制。
 

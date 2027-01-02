@@ -31,7 +31,7 @@ from typing import Dict, Mapping, Optional
 from common.log import logger
 
 from agent.external.acp import AUTH_REQUIRED, AcpError
-from agent.external.spec import get_preset, parse_spec
+from agent.external.spec import find_program, get_preset, parse_spec
 
 NOT_INSTALLED = "not_installed"
 NEEDS_LOGIN = "needs_login"
@@ -62,9 +62,9 @@ def _missing_program(spec) -> Optional[str]:
     exe = spec.command[0] if spec.command else ""
     preset = get_preset(spec.preset)
     primary = (preset.get("command") or [""])[0]
-    if preset and exe != primary and not shutil.which(primary):
+    if preset and exe != primary and not find_program(primary, preset):
         return primary
-    return None if shutil.which(exe) else exe
+    return None if find_program(exe, preset) else exe
 
 
 def _failed_reply(reply: str) -> Optional[str]:
@@ -137,6 +137,8 @@ def check(engine: Mapping, agent_id: str = "probe") -> dict:
             "program": missing,
             "installable": bool(preset.get("install")) and bool(shutil.which("npm")),
             "npm": bool(shutil.which("npm")),
+            # For a program only its vendor's installer provides.
+            "install_hint": (preset.get("install_hint") or {}).get(os.name, ""),
             # Still usable: fetched on first use, which makes that start slow.
             "fallback": bool(fallback) and bool(shutil.which(fallback[0])),
         }
