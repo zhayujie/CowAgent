@@ -122,22 +122,23 @@ class WorkspaceService:
     # Listing
     # ------------------------------------------------------------------
     def list_dir(self, rel_path: str = "", show_hidden: bool = False) -> Dict:
-        """List one directory level, directories first then files by mtime desc."""
+        """List one directory level, directories first then files by mtime desc.
+
+        At most MAX_ENTRIES are returned. The directory is read to the end
+        before the cut: the filesystem yields entries in no useful order, so
+        stopping early could leave out a folder or the newest file.
+        """
         full = self.resolve(rel_path)
         if not os.path.isdir(full):
             raise FileNotFoundError(f"Not a directory: {rel_path}")
 
         dirs: List[Dict] = []
         files: List[Dict] = []
-        truncated = False
         try:
             with os.scandir(full) as it:
                 for entry in it:
                     if not show_hidden and entry.name.startswith("."):
                         continue
-                    if len(dirs) + len(files) >= MAX_ENTRIES:
-                        truncated = True
-                        break
                     item = self._describe(entry)
                     if item is None:
                         continue
@@ -147,12 +148,13 @@ class WorkspaceService:
 
         dirs.sort(key=lambda x: x["name"].lower())
         files.sort(key=lambda x: x["mtime"], reverse=True)
+        entries = dirs + files
 
         return {
             "path": self.to_rel(full),
             "root": self.root,
-            "entries": dirs + files,
-            "truncated": truncated,
+            "entries": entries[:MAX_ENTRIES],
+            "truncated": len(entries) > MAX_ENTRIES,
         }
 
     def _describe(self, entry) -> Optional[Dict]:
