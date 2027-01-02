@@ -21,6 +21,7 @@ _MC = "{http://schemas.openxmlformats.org/markup-compatibility/2006}"
 _DGM = "{http://schemas.openxmlformats.org/drawingml/2006/diagram}"
 # Word saves a second copy of a text box for older versions in mc:Fallback. The other two are
 # tracked deletions and the old place of moved text.
+_SYMEX = "{http://schemas.microsoft.com/office/word/2015/wordml/symex}symEx"
 _DOCX_SKIPPED = (f"{_MC}Fallback", f"{_W}del", f"{_W}moveFrom")
 
 
@@ -79,11 +80,27 @@ def _number_docx_notes(body, file_path):
     return lines
 
 
+def _mc_chosen(alternate):
+    """The first mc:Choice branch of an mc:AlternateContent, or mc:Fallback if none exists."""
+    choice = alternate.find(f"{_MC}Choice")
+    fallback = alternate.find(f"{_MC}Fallback")
+    if choice is None:
+        return fallback
+    # Word saves some emoji as w16se:symEx, with the readable character only in the Fallback.
+    if fallback is not None and any(choice.find(path) is not None for path in (_SYMEX, f"{_W}r/{_SYMEX}")):
+        return fallback
+    return choice
+
+
 def _docx_note_references(node):
     """(run, reference) for each note that the current text of *node* refers to, in order."""
     for child in node:
         if child.tag in (f"{_W}footnoteReference", f"{_W}endnoteReference"):
             yield node, child
+        elif child.tag == f"{_MC}AlternateContent":
+            chosen = _mc_chosen(child)
+            if chosen is not None:
+                yield from _docx_note_references(chosen)
         elif child.tag not in _DOCX_SKIPPED:
             yield from _docx_note_references(child)
 
@@ -150,8 +167,23 @@ def _docx_text_boxes(node):
     for child in node:
         if child.tag == f"{_W}txbxContent":
             yield child
+        elif child.tag == f"{_MC}AlternateContent":
+            chosen = _mc_chosen(child)
+            if chosen is not None:
+                yield from _docx_text_boxes(chosen)
         elif child.tag not in _DOCX_SKIPPED:
             yield from _docx_text_boxes(child)
+
+
+def _docx_run_nodes(container):
+    """Direct content nodes of a Word run, unwrapping inline mc:AlternateContent to its chosen branch."""
+    for node in container:
+        if node.tag == f"{_MC}AlternateContent":
+            chosen = _mc_chosen(node)
+            if chosen is not None:
+                yield from _docx_run_nodes(chosen)
+        else:
+            yield node
 
 
 def _plain_docx_paragraph(paragraph):
@@ -160,11 +192,17 @@ def _plain_docx_paragraph(paragraph):
     # Text boxes are read on their own, after the paragraph that anchors them.
     skipped = {run for tag in (f"{_W}del", f"{_W}moveFrom", f"{_W}txbxContent")
                for source in paragraph.iter(tag) for run in source.iter(f"{_W}r")}
+    # Unchosen mc:AlternateContent branches repeat the same content for older Word versions.
+    for alternate in paragraph.iter(f"{_MC}AlternateContent"):
+        chosen = _mc_chosen(alternate)
+        for branch in alternate:
+            if branch is not chosen:
+                skipped.update(branch.iter(f"{_W}r"))
     # Only what runs hold: a paragraph's own properties list tab stops as w:tab too.
     for run in paragraph.iter(f"{_W}r"):
         if run in skipped:
             continue
-        for node in run:
+        for node in _docx_run_nodes(run):
             if node.tag == f"{_W}t":
                 parts.append(node.text or "")
             elif node.tag == f"{_W}noBreakHyphen":
@@ -344,16 +382,24 @@ def _docx_paragraph_text(element, parent):
 
     tags = (qn("w:sdt"), qn("w:fldSimple"), qn("w:ins"), qn("w:moveTo"),
             # Smart tags of older Word versions, and the text direction of bidirectional text.
-            qn("w:smartTag"), qn("w:customXml"), qn("w:dir"), qn("w:bdo"))
+            qn("w:smartTag"), qn("w:customXml"), qn("w:dir"), qn("w:bdo"),
+            f"{_MC}AlternateContent")
     if any(element.find(".//" + tag) is not None for tag in tags):
         element = deepcopy(element)
         for control in list(element.iter(*tags)):
-            content = (control.find(qn("w:sdtContent"))
-                       if control.tag == tags[0] else control)
+            parent_el = control.getparent()
+            if parent_el is None:
+                continue
+            if control.tag == tags[0]:
+                content = control.find(qn("w:sdtContent"))
+            elif control.tag == f"{_MC}AlternateContent":
+                content = _mc_chosen(control)
+            else:
+                content = control
             if content is not None:
                 for child in list(content):
                     control.addprevious(child)
-            control.getparent().remove(control)
+            parent_el.remove(control)
     return Paragraph(element, parent).text
 
 
